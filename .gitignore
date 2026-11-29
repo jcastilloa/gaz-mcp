@@ -1,3 +1,7 @@
 config.yaml
 bin/
 dist/
+
+# Local editor state and gaz-mcp runtime configuration
+.openidea/
+/~/.config/gaz-mcp/

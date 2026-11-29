@@ -1148,13 +1148,10 @@ func TestService_CredentialCreate_SnapshotsAfterCreate(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestService_SnapshotXML_AutoPruneWhenMaxVersionsSet(t *testing.T) {
-	pruneCalled := false
+	pruned := make(chan int, 1)
 	snap := &fakeSnapshotRepo{
 		pruneFn: func(_ context.Context, _ string, _ domain.SnapshotType, _ string, keep int) (int, error) {
-			pruneCalled = true
-			if keep != 3 {
-				return 0, errors.New("unexpected keep value")
-			}
+			pruned <- keep
 			return 1, nil
 		},
 	}
@@ -1165,16 +1162,13 @@ func TestService_SnapshotXML_AutoPruneWhenMaxVersionsSet(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Give the goroutine time to run — prune is fire-and-forget in a goroutine.
-	deadline := time.Now().Add(500 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		if pruneCalled {
-			break
+	select {
+	case keep := <-pruned:
+		if keep != 3 {
+			t.Errorf("auto-prune keep = %d, want 3", keep)
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !pruneCalled {
-		t.Error("expected auto-prune to be called when maxVersions > 0")
+	case <-time.After(time.Second):
+		t.Fatal("expected auto-prune to be called when maxVersions > 0")
 	}
 }
 

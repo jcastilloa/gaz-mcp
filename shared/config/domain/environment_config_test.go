@@ -5,6 +5,13 @@ import (
 	"testing"
 )
 
+func TestEnvironmentConfigMySQLDSNBracketsIPv6(t *testing.T) {
+	cfg := EnvironmentConfig{Host: "::1", User: "reader"}
+	if got := cfg.DSN(); got != "reader:@tcp([::1]:3306)/?parseTime=true" {
+		t.Fatalf("DSN = %q, want a bracketed IPv6 address", got)
+	}
+}
+
 func TestEnvironmentConfigPostgresDSNUsesConnectionValues(t *testing.T) {
 	cfg := EnvironmentConfig{
 		Engine:   "postgresql",

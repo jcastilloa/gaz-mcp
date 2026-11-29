@@ -25,6 +25,13 @@ import (
 
 const OpenAIRepositoryLabel = "ai.openai.repository"
 
+func closeRepository(obj interface{}) error {
+	if closer, ok := obj.(interface{ Close() error }); ok {
+		return closer.Close()
+	}
+	return nil
+}
+
 // Container holds all wiring configuration for the DI graph.
 type Container struct {
 	aiRepository aiDomain.AIRepository
@@ -100,6 +107,7 @@ func (c *Container) Build() (*di.Container, error) {
 					return sqlInfra.NewMySQLRepository(cfg)
 				}
 			}(envCfg),
+			Close: closeRepository,
 		})
 
 		defs = append(defs, di.Def{
@@ -183,6 +191,7 @@ func (c *Container) Build() (*di.Container, error) {
 					return jenkinsInfra.NewRepository(cfg)
 				}
 			}(envCfg),
+			Close: closeRepository,
 		})
 
 		defs = append(defs, di.Def{

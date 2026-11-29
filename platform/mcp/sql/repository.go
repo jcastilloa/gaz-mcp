@@ -3,28 +3,49 @@ package sql
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+
+	sshInfra "github.com/jcastillo/gaz-mcp/platform/ssh"
 
 	domain "github.com/jcastillo/gaz-mcp/mcp/domain/sql"
 	configDomain "github.com/jcastillo/gaz-mcp/shared/config/domain"
 
-	_ "github.com/go-sql-driver/mysql"
+	mysql "github.com/go-sql-driver/mysql"
 )
 
 type MySQLRepository struct {
-	db *sql.DB
+	db     *sql.DB
+	tunnel *sshInfra.Dialer
 }
 
 func NewMySQLRepository(cfg configDomain.EnvironmentConfig) (domain.Repository, error) {
-	db, err := sql.Open("mysql", cfg.DSN())
+	tunnel, err := newSSHDialer(cfg.SSH, cfg.MySQLAddress())
 	if err != nil {
+		return nil, err
+	}
+	mysqlCfg := mysql.NewConfig()
+	mysqlCfg.User = cfg.User
+	mysqlCfg.Passwd = cfg.Password
+	mysqlCfg.Net = "tcp"
+	mysqlCfg.Addr = cfg.MySQLAddress()
+	mysqlCfg.ParseTime = true
+	if tunnel != nil {
+		mysqlCfg.DialFunc = tunnel.DialContext
+	}
+	connector, err := mysql.NewConnector(mysqlCfg)
+	if err != nil {
+		if tunnel != nil {
+			tunnel.Close()
+		}
 		return nil, fmt.Errorf("open mysql: %w", err)
 	}
+	db := sql.OpenDB(connector)
 
 	db.SetMaxOpenConns(3)
 	db.SetMaxIdleConns(1)
 
-	return &MySQLRepository{db: db}, nil
+	return &MySQLRepository{db: db, tunnel: tunnel}, nil
 }
 
 func (r *MySQLRepository) Query(ctx context.Context, database, query string) (domain.QueryResult, error) {
@@ -89,6 +110,14 @@ func (r *MySQLRepository) Query(ctx context.Context, database, query string) (do
 
 func (r *MySQLRepository) Ping(ctx context.Context) error {
 	return r.db.PingContext(ctx)
+}
+
+func (r *MySQLRepository) Close() error {
+	err := r.db.Close()
+	if r.tunnel != nil {
+		err = errors.Join(err, r.tunnel.Close())
+	}
+	return err
 }
 
 func columnToString(val any) string {

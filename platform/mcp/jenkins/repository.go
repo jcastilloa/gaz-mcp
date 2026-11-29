@@ -6,10 +6,13 @@ import (
 	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
+
+	sshInfra "github.com/jcastillo/gaz-mcp/platform/ssh"
 
 	"github.com/bndr/gojenkins"
 
@@ -24,26 +27,26 @@ type Repository struct {
 	baseURL    string
 	user       string
 	apiToken   string
+	tunnel     *sshInfra.Dialer
 }
 
 // NewRepository creates a new Jenkins repository and initializes the connection.
 func NewRepository(cfg configDomain.JenkinsEnvironmentConfig) (*Repository, error) {
 	rawURL := strings.TrimRight(cfg.URL, "/") + "/"
 
-	httpClient := &http.Client{}
-	if cfg.Insecure {
-		httpClient.Transport = &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
-		}
-	}
-	if cfg.Timeout > 0 {
-		httpClient.Timeout = cfg.Timeout
+	httpClient, tunnel, err := newHTTPClient(cfg)
+	if err != nil {
+		return nil, err
 	}
 
 	client := gojenkins.CreateJenkins(httpClient, rawURL, cfg.User, cfg.APIKey)
 
 	ctx := context.Background()
 	if _, err := client.Init(ctx); err != nil {
+		httpClient.CloseIdleConnections()
+		if tunnel != nil {
+			tunnel.Close()
+		}
 		return nil, fmt.Errorf("init jenkins client: %w", err)
 	}
 
@@ -53,7 +56,67 @@ func NewRepository(cfg configDomain.JenkinsEnvironmentConfig) (*Repository, erro
 		baseURL:    strings.TrimRight(cfg.URL, "/"),
 		user:       cfg.User,
 		apiToken:   cfg.APIKey,
+		tunnel:     tunnel,
 	}, nil
+}
+
+func newHTTPClient(cfg configDomain.JenkinsEnvironmentConfig) (*http.Client, *sshInfra.Dialer, error) {
+	client := &http.Client{Timeout: cfg.Timeout}
+	if cfg.SSH == nil {
+		if cfg.Insecure {
+			client.Transport = &http.Transport{
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
+			}
+		}
+		return client, nil, nil
+	}
+
+	origin, err := url.Parse(cfg.URL)
+	if err != nil || origin.Hostname() == "" || (origin.Scheme != "http" && origin.Scheme != "https") {
+		return nil, nil, fmt.Errorf("invalid Jenkins URL for SSH")
+	}
+	target := jenkinsAddress(origin)
+	tunnel, err := sshInfra.New(*cfg.SSH, target)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	transport.DialContext = tunnel.DialContext
+	if cfg.Insecure {
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec
+	}
+	client.Transport = transport
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != origin.Scheme || !strings.EqualFold(jenkinsAddress(req.URL), target) {
+			return fmt.Errorf("redirect outside the configured Jenkins origin")
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return client, tunnel, nil
+}
+
+func jenkinsAddress(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if u.Scheme == "https" {
+			port = "443"
+		}
+	}
+	return net.JoinHostPort(u.Hostname(), port)
+}
+
+func (r *Repository) Close() error {
+	r.httpClient.CloseIdleConnections()
+	if r.tunnel != nil {
+		return r.tunnel.Close()
+	}
+	return nil
 }
 
 // rawGet performs a plain HTTP GET against the Jenkins base URL + path,

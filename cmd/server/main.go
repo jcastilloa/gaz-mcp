@@ -11,9 +11,15 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	cfgRepo, err := config.New("gaz-mcp")
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 
 	serviceCfg := cfgRepo.ServiceConfig()
@@ -26,11 +32,17 @@ func main() {
 	containerBuilder := containerdi.New(openaiRepo, "gaz-mcp", serviceCfg, environments, jenkinsEnvs, snapshotCfg, imageCfg, buildinfo.NormalizedVersion())
 	container, err := containerBuilder.Build()
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
+	defer func() {
+		if err := (*container).Delete(); err != nil {
+			log.Printf("close resources: %v", err)
+		}
+	}()
 
-	runner := (*container).Get(commands.RootCommandLabel).(commands.Runner)
-	if err := runner.Execute(); err != nil {
-		log.Fatal(err)
+	obj, err := (*container).SafeGet(commands.RootCommandLabel)
+	if err != nil {
+		return err
 	}
+	return obj.(commands.Runner).Execute()
 }

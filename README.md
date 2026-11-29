@@ -145,11 +145,45 @@ image_generation:
 
 `engine` defaults to `mysql` when it is omitted. The SQL `database` is selected by the tool call, not here. For images, `image_model_list` returns the configured allowlist and `image_generate` selects one of its entries per call. The Go diagnostic `target` is likewise deliberately not configured here: the caller supplies the authorised process URL for each request.
 
-> **Configuration note:** `image_generation.api_key` expands `${NAME}` from the process environment. Keep all other secret placeholders under deployment-time configuration control. `max_versions` is currently normalised to the default of 50 when configured as zero or another non-positive value, so use a positive value in YAML.
+> **Configuration note:** `image_generation.api_key`, SQL `password`, Jenkins `api_key`, and SSH `passphrase`, `private_key` and `known_hosts` expand `${NAME}` from the process environment. Other secret placeholders require deployment-time rendering. `max_versions` is currently normalised to the default of 50 when configured as zero or another non-positive value, so use a positive value in YAML.
 
 > **Security:** use `${OPENROUTER_API_KEY}` (or another deployment-time secret mechanism) for `image_generation.api_key`; it is masked in JSON output. The image tools are registered only when `image_generation.models` is non-empty, and an API key is then required. Jenkins `api_key` accepts a Jenkins API token (recommended, created in *User → Configure → API Token*) or a password. Keep resolved secrets out of version control and use restricted deployment-time configuration.
 
 See [`config.sample.yaml`](config.sample.yaml) for the complete sample, including the OpenAI provider settings used by the application.
+
+### Optional SSH access
+
+Add an `ssh` block directly inside any SQL or Jenkins environment:
+
+```yaml
+environments:
+  production:
+    engine: postgres
+    host: postgres.internal
+    port: 5432
+    user: readonly
+    password: "${POSTGRES_PASSWORD}"
+    ssh:
+      host: bastion.example.com
+      user: deploy
+      private_key: ~/.ssh/id_ed25519
+      # passphrase: "${SSH_KEY_PASSPHRASE}" # encrypted keys only
+      # port: 22
+      # known_hosts: ~/.ssh/known_hosts
+      # timeout: 15s
+```
+
+The same block can be placed under `jenkins.<environment>`. Without it, connections remain direct. SSH is implemented with `golang.org/x/crypto/ssh`, compiled into the binary: no `ssh` executable, agent, CGo, local listener or fixed forwarding port is required.
+
+- The SQL host or Jenkins URL is the destination **as seen from the bastion**, where destination names are resolved. Use `127.0.0.1` if the service runs on the bastion itself.
+- `host`, `user` and `private_key` are required. Defaults are SSH port `22`, `known_hosts: ~/.ssh/known_hosts` and `timeout: 15s`. Key and known-hosts paths support `~/`.
+- Use a mapping for `ssh`; `null`, unknown fields and invalid settings are rejected rather than silently disabling forwarding.
+- Host keys must already exist in the trusted `known_hosts` file. Unknown or changed keys are rejected; there is no insecure SSH bypass. Establish trust using a fingerprint verified through an independent channel.
+- Nested environment overrides work for declared SSH blocks, for example `ENVIRONMENTS_PRODUCTION_SSH_HOST` or `JENKINS_PRODUCTION_SSH_PRIVATE_KEY`.
+- Each environment lazily shares one SSH session across its TCP connections. A disconnected session is discarded and a later connection can reconnect. In-flight operations are not replayed by the SSH layer.
+- SSH forwarding is restricted to that environment's configured destination. Jenkins retains its original URL, Host header and TLS verification; HTTP proxy environment variables are bypassed for tunneled connections. Redirects to another scheme, host or port are not permitted through the tunnel.
+- `ssh.timeout` bounds connection establishment and channel opening, not SQL execution or HTTP requests. Request contexts and Jenkins `timeout` remain responsible for those limits. Canceling a stalled channel-open request closes that environment's SSH session to release the pending request; other active channels on the same session are interrupted.
+- One SSH hop and private-key authentication are supported; SSH password authentication, `ssh-agent` and automatic parsing of `~/.ssh/config` are not included.
 
 ## Quick start
 

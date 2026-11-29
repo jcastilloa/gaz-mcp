@@ -9,6 +9,16 @@ environments:
     port: 3306
     user: root
     password: changeme
+    # Optional SSH bastion. Omit this block for a direct connection.
+    # host above is the database address as seen from the bastion.
+    # ssh:
+    #   host: bastion.example.com
+    #   user: deploy
+    #   private_key: ~/.ssh/id_ed25519
+    #   port: 22                         # default
+    #   known_hosts: ~/.ssh/known_hosts   # default; host key must already be trusted
+    #   timeout: 15s                     # TCP, SSH handshake and channel opening
+    #   passphrase: "${SSH_KEY_PASSPHRASE}" # optional, for encrypted keys
 
 jenkins:
   production:
@@ -17,6 +27,11 @@ jenkins:
     api_key: "${JENKINS_PROD_API_KEY}"
     timeout: 30s
     insecure: false
+    # The same optional SSH block works for Jenkins; the URL stays unchanged.
+    # ssh:
+    #   host: bastion.example.com
+    #   user: deploy
+    #   private_key: ~/.ssh/id_ed25519
   staging:
     url: https://jenkins-staging.example.com
     user: admin

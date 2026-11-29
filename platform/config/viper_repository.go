@@ -15,7 +15,8 @@ import (
 )
 
 type ViperRepository struct {
-	v *viper.Viper
+	v                  *viper.Viper
+	sqlSSH, jenkinsSSH map[string]*configDomain.SSHConfig
 }
 
 func New(serviceName string) (configDomain.Repository, error) {
@@ -43,8 +44,27 @@ func New(serviceName string) (configDomain.Repository, error) {
 	if err := validateImageGenerationConfig(v); err != nil {
 		return nil, fmt.Errorf("invalid image_generation config: %w", err)
 	}
+	return newViperRepository(v)
+}
 
-	return &ViperRepository{v: v}, nil
+func newViperRepository(v *viper.Viper) (*ViperRepository, error) {
+	sqlSSH, err := loadSSHConfigs(v, "environments")
+	if err != nil {
+		return nil, err
+	}
+	jenkinsSSH, err := loadSSHConfigs(v, "jenkins")
+	if err != nil {
+		return nil, err
+	}
+	return &ViperRepository{v: v, sqlSSH: sqlSSH, jenkinsSSH: jenkinsSSH}, nil
+}
+
+func cloneSSHConfig(cfg *configDomain.SSHConfig) *configDomain.SSHConfig {
+	if cfg == nil {
+		return nil
+	}
+	copy := *cfg
+	return &copy
 }
 
 func (r *ViperRepository) OpenAIProviderConfig() aiDomain.ProviderConfig {
@@ -73,7 +93,8 @@ func (r *ViperRepository) Environments() map[string]configDomain.EnvironmentConf
 			Host:     stringVal(m, "host"),
 			Port:     intVal(m, "port"),
 			User:     stringVal(m, "user"),
-			Password: stringVal(m, "password"),
+			Password: expandConnectionValue(stringVal(m, "password")),
+			SSH:      cloneSSHConfig(r.sqlSSH[name]),
 		}
 		if cfg.Engine == "" {
 			cfg.Engine = "mysql"
@@ -109,7 +130,8 @@ func (r *ViperRepository) JenkinsEnvironments() map[string]configDomain.JenkinsE
 		cfg := configDomain.JenkinsEnvironmentConfig{
 			URL:      stringVal(m, "url"),
 			User:     stringVal(m, "user"),
-			APIKey:   stringVal(m, "api_key"),
+			APIKey:   expandConnectionValue(stringVal(m, "api_key")),
+			SSH:      cloneSSHConfig(r.jenkinsSSH[name]),
 			Timeout:  durationVal(m, "timeout", 30*time.Second),
 			Insecure: boolVal(m, "insecure"),
 		}

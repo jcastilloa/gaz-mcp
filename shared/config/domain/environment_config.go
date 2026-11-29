@@ -14,7 +14,8 @@ type EnvironmentConfig struct {
 	Host     string
 	Port     int
 	User     string
-	Password string
+	Password string     `json:"-"`
+	SSH      *SSHConfig `json:"ssh,omitempty"`
 }
 
 func (c EnvironmentConfig) IsPostgres() bool {
@@ -22,24 +23,31 @@ func (c EnvironmentConfig) IsPostgres() bool {
 	return engine == "postgres" || engine == "postgresql"
 }
 
-func (c EnvironmentConfig) DSN() string {
-	port := c.Port
-	if port <= 0 {
-		if c.IsPostgres() {
-			port = 5432
-		} else {
-			port = 3306
-		}
-	}
-	host := c.Host
+func (c EnvironmentConfig) MySQLAddress() string {
+	return c.addressWithDefaultPort(3306)
+}
+
+func (c EnvironmentConfig) PostgresAddress() string {
+	return c.addressWithDefaultPort(5432)
+}
+
+func (c EnvironmentConfig) addressWithDefaultPort(defaultPort int) string {
+	host, port := c.Host, c.Port
 	if host == "" {
 		host = "127.0.0.1"
 	}
+	if port <= 0 {
+		port = defaultPort
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
+func (c EnvironmentConfig) DSN() string {
 	if c.IsPostgres() {
 		connectionURL := url.URL{
 			Scheme: "postgres",
 			User:   url.UserPassword(c.User, "***"),
-			Host:   net.JoinHostPort(host, strconv.Itoa(port)),
+			Host:   c.PostgresAddress(),
 			Path:   "/",
 		}
 		query := connectionURL.Query()
@@ -47,22 +55,14 @@ func (c EnvironmentConfig) DSN() string {
 		connectionURL.RawQuery = query.Encode()
 		return connectionURL.String()
 	}
-	return fmt.Sprintf("%s:%s@tcp(%s:%d)/?parseTime=true", c.User, c.Password, host, port)
+	return fmt.Sprintf("%s:%s@tcp(%s)/?parseTime=true", c.User, c.Password, c.MySQLAddress())
 }
 
 func (c EnvironmentConfig) PostgresDSN(database string) string {
-	port := c.Port
-	if port <= 0 {
-		port = 5432
-	}
-	host := c.Host
-	if host == "" {
-		host = "127.0.0.1"
-	}
 	connectionURL := url.URL{
 		Scheme: "postgres",
 		User:   url.UserPassword(c.User, c.Password),
-		Host:   net.JoinHostPort(host, strconv.Itoa(port)),
+		Host:   c.PostgresAddress(),
 		Path:   "/" + database,
 	}
 	query := connectionURL.Query()
@@ -78,6 +78,7 @@ type JenkinsEnvironmentConfig struct {
 	APIKey   string        // API key or password — hidden in logs and JSON output
 	Timeout  time.Duration // HTTP client timeout
 	Insecure bool          // Allow self-signed TLS certificates
+	SSH      *SSHConfig    // Optional SSH bastion for this environment
 }
 
 // MarshalJSON masks the APIKey for safe logging.

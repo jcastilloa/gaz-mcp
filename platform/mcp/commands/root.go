@@ -2,6 +2,7 @@ package commands
 
 import (
 	"fmt"
+	"os"
 
 	mcpserver "github.com/jcastillo/gaz-mcp/platform/mcp/server"
 	"github.com/jcastillo/gaz-mcp/platform/mcp/tools"
@@ -157,7 +158,7 @@ func (r Runner) runServer() func(cmd *cobra.Command, args []string) error {
 			transport = r.serviceCfg.NormalizedTransport()
 		}
 
-		fmt.Printf("mcp server ready: service=%s version=%s transport=%s\n", r.serviceName, r.serviceCfg.Version, transport)
+		fmt.Fprintf(os.Stderr, "mcp server ready: service=%s version=%s transport=%s\n", r.serviceName, r.serviceCfg.Version, transport)
 		return r.server.Run(transport)
 	}
 }
